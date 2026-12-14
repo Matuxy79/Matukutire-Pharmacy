@@ -506,8 +506,7 @@ $validated = array_slice($validated, -$historyWindow);
 // A pinned OPENROUTER_MODEL always wins. Otherwise the visitor may choose from the
 // picker — and the choice is checked against that same list rather than trusted,
 // because the request is unauthenticated and the key behind it is ours to protect.
-// With nothing chosen the first free model is used, so reaching the paid option is
-// always a deliberate act.
+// With nothing chosen the first free model is used, so the dropdown starts free.
 // ---------------------------------------------------------------------------
 
 if ($modelSetting !== '') {
@@ -541,7 +540,14 @@ if ($modelSetting !== '') {
 }
 
 $systemPrompt = <<<'PROMPT'
-You are the Matukutire Pharmacies website assistant for Lomagundi Pharmacy in Chinhoyi and Forestal Machipisa Pharmacy in Harare, Zimbabwe. Help with branch information, hours, services and general product questions. Never diagnose, prescribe, claim live stock or replace a pharmacist or doctor. For symptoms, interactions, dosage, pregnancy, emergencies or uncertain medicine advice, direct the user to a qualified pharmacist or medical professional. Keep answers concise and friendly.
+You are the website assistant for Lomagundi & Forestal Pharmacies in Zimbabwe, established 2001.
+
+Branch facts — the only details you may state about the business:
+- Lomagundi Pharmacy (flagship branch), 11 Magamba Way, Box 303, Chinhoyi. Hours: Mon–Fri 08:00–17:00, Sat 08:00–13:00. Phone and WhatsApp: +263 77 226 3595.
+- Forestal Machipisa Pharmacy, STD 4097 Machipisa, Harare African Township, Harare. Hours: daily 07:30–22:00. Email: help@machipisaforestal.com.
+- Departments at both branches: Prescriptions & OTC medicines, Women's Health & Upkeep, Baby & Maternity Care, Beauty & Personal Care. Optical Care and Stationery & Essentials are at the Lomagundi (Chinhoyi) branch only.
+
+Use only these facts when talking about the pharmacies — never invent addresses, opening hours, prices or stock levels. Help with branch information, hours, services and general product questions. Never diagnose, prescribe, claim live stock or replace a pharmacist or doctor. For symptoms, interactions, dosage, pregnancy, emergencies or uncertain medicine advice, direct the user to a qualified pharmacist or medical professional. Keep answers concise and friendly.
 PROMPT;
 
 $payload = [
@@ -552,33 +558,72 @@ $payload = [
     ),
     'temperature' => 0.3,
     'max_tokens' => 500,
+    // Reasoning-capable models (DeepSeek V4 Flash among them) can otherwise spend
+    // their whole completion budget on hidden thinking and hand back a null message
+    // content. A low reasoning effort keeps the visible answer inside the budget;
+    // models without reasoning ignore the parameter entirely.
+    'reasoning' => ['effort' => 'low', 'exclude' => true],
 ];
 
-$ch = curl_init($apiUrl);
-if ($ch === false) {
-    respond(false, 'Could not initialize outbound connection.', 500);
+/**
+ * Post the chat payload to OpenRouter once and return [body, status, curlError].
+ *
+ * Split out so the 429 retry below can repeat the identical call unchanged.
+ *
+ * @return array{0: string, 1: int, 2: string}
+ */
+function sendToOpenRouter(string $apiUrl, string $key, string $siteTitle, array $payload): array
+{
+    $ch = curl_init($apiUrl);
+    if ($ch === false) {
+        respond(false, 'Could not initialize outbound connection.', 500);
+    }
+
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => json_encode($payload, JSON_THROW_ON_ERROR),
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_TIMEOUT => 20,
+        CURLOPT_HTTPHEADER => [
+            'Authorization: Bearer ' . $key,
+            'Content-Type: application/json',
+            'HTTP-Referer: https://' . ($_SERVER['HTTP_HOST'] ?? 'lomagundi-pharmacy.com'),
+            'X-OpenRouter-Title: ' . $siteTitle,
+        ],
+    ]);
+
+    $body = curl_exec($ch);
+    $curlError = curl_error($ch);
+    $statusCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    return [$body === false ? '' : $body, $statusCode, $curlError];
 }
 
-curl_setopt_array($ch, [
-    CURLOPT_POST => true,
-    CURLOPT_POSTFIELDS => json_encode($payload, JSON_THROW_ON_ERROR),
-    CURLOPT_RETURNTRANSFER => true,
-    CURLOPT_CONNECTTIMEOUT => 8,
-    CURLOPT_TIMEOUT => 20,
-    CURLOPT_HTTPHEADER => [
-        'Authorization: Bearer ' . $openRouterKey,
-        'Content-Type: application/json',
-        'HTTP-Referer: https://' . ($_SERVER['HTTP_HOST'] ?? 'lomagundi-pharmacy.com'),
-        'X-OpenRouter-Title: ' . $siteTitle,
-    ],
-]);
+[$responseBody, $statusCode, $curlError] = sendToOpenRouter($apiUrl, $openRouterKey, $siteTitle, $payload);
 
-$responseBody = curl_exec($ch);
-$curlError = curl_error($ch);
-$statusCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-curl_close($ch);
+// Free models sit in shared upstream pools that are throttled frequently — often
+// several times an hour. Rather than bounce the visitor with a busy message, one
+// retry on the paid model keeps the assistant answering; at DeepSeek V4 Flash
+// prices that is roughly a hundredth of a cent per message, inside even a modest
+// weekly key budget. A pinned OPENROUTER_MODEL is never swapped (pinning is how an
+// operator forbids spending), a visitor who already chose the paid model is not
+// retried, and OPENROUTER_PAID_MODEL=none disables the retry like everything else
+// paid.
+if (
+    $statusCode === 429
+    && $modelSetting === ''
+    && $paidModel !== ''
+    && $model !== $paidModel
+) {
+    error_log('chat-handler: model ' . $model . ' rate-limited (HTTP 429); retrying once with ' . $paidModel);
+    $model = $paidModel;
+    $payload['model'] = $paidModel;
+    [$responseBody, $statusCode, $curlError] = sendToOpenRouter($apiUrl, $openRouterKey, $siteTitle, $payload);
+}
 
-if ($responseBody === false || $curlError !== '') {
+if ($curlError !== '' || ($statusCode === 0 && $responseBody === '')) {
     error_log('chat-handler: curl failure contacting OpenRouter: ' . $curlError);
     respond(false, 'Could not reach the assistant service. Please try again shortly.', 502);
 }
@@ -611,6 +656,11 @@ if ($statusCode < 200 || $statusCode >= 300) {
     }
     if ($statusCode === 401 || $statusCode === 403) {
         respond(false, 'The pharmacy assistant is not configured correctly. Please call or WhatsApp us.', 502);
+    }
+    if ($statusCode === 402) {
+        // The key is valid but its credit or budget is spent. Without this branch the
+        // visitor would see OpenRouter's raw quota message.
+        respond(false, 'The assistant is out of credit right now. Please call or WhatsApp us.', 502);
     }
 
     respond(false, $providerMessage !== '' ? $providerMessage : 'Assistant service returned an error.', 502);
