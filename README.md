@@ -64,8 +64,8 @@ is never exposed to the browser, so every visitor can use the assistant without 
 ### Model selection
 
 The chat toolbar has a dropdown: **three free models plus one paid one**. The visitor's pick is
-remembered in `localStorage`, and the first free model is used when nothing has been chosen — so
-spending money is always a deliberate step down the list.
+remembered in `localStorage`, and the first free model is used when nothing has been chosen — the
+paid model is only reached automatically when a free one is rate-limited (see below).
 
 The free three are not hard-coded. On open, the widget asks `chat-handler.php?models=1`, which pulls
 OpenRouter's live catalogue, keeps only entries genuinely priced at zero, drops the
@@ -90,14 +90,31 @@ Two environment overrides:
 - `OPENROUTER_MODEL` — pins one model for everybody. It wins over the picker, and the dropdown
   hides itself.
 
-Free models carry an account-wide daily request cap (roughly 50/day below 10 purchased credits,
-about 1000/day above it). `chat-handler.php` applies a 20-requests-per-hour per-IP limit, but that
-only slows a single visitor — it does not stop the account cap being reached. If visitors see
-*"The assistant is busy right now"*, the Railway logs will show the upstream 429 and they can switch
-to the paid option in the dropdown.
+Free models sit in shared upstream pools that are throttled frequently, and also carry an
+account-wide daily request cap (roughly 50/day below 10 purchased credits, about 1000/day above
+it). When the chosen free model answers 429, `chat-handler.php` retries the request once on the
+paid model automatically — about a hundredth of a cent per message — so the visitor still gets a
+reply instead of *"The assistant is busy right now"*. Pinning `OPENROUTER_MODEL` disables the retry
+(a pinned model is never swapped), and `OPENROUTER_PAID_MODEL=none` removes the fallback entirely.
+If the retry itself is throttled, visitors see the busy message and the Railway logs show the
+upstream 429. A 20-requests-per-hour per-IP limit in the handler keeps one visitor from burning
+the key budget.
 
 The assistant provides general branch, service, and product information. Its system prompt tells it
 not to diagnose, prescribe, claim live inventory, or replace a pharmacist or doctor.
+
+### Web search & thinking
+
+The composer has a **globe toggle**. When a visitor switches it on, the handler adds OpenRouter's web
+plugin to the request (~0.4 US cents per search, billed to the key) — the assistant gets fresh search
+results for time-sensitive questions, and the reply is followed by clickable source chips built from
+the `url_citation` annotations the plugin returns. The toggle is remembered in `localStorage` and
+defaults to **off**, so spending stays a deliberate act.
+
+Reasoning-capable models (DeepSeek V4 Flash, GLM, …) are asked for a **low effort** reasoning trace,
+which the handler returns as `thinking` and the widget shows collapsed behind a *“Show my thinking”*
+toggle. Only http(s) URLs are accepted as sources; titles and snippets are reduced to plain text
+server-side, and the widget renders all of it via `textContent`, never `innerHTML`.
 
 ### Checking the deployment
 

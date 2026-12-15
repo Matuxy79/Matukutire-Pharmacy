@@ -482,6 +482,7 @@
     var note = dock.querySelector(".chat-dock-note");
     var API_URL = "chat-handler.php";
     var MODEL_KEY = "pharmacyChatModel";
+    var WEB_KEY = "pharmacyChatWeb";
     var messages = [];
     var modelsLoaded = false;
 
@@ -490,11 +491,15 @@
       '<section class="chat-conversation" data-chat-conversation>' +
         '<div class="chat-toolbar">' +
           '<span data-chat-model-label>Pharmacy assistant</span>' +
-          '<label class="sr-only" for="chat-model">Assistant model</label>' +
-          '<select class="chat-model-select" id="chat-model" data-chat-model hidden></select>' +
+          '<span class="chat-toolbar-right">' +
+            '<span class="chat-model-dot" data-chat-model-dot hidden></span>' +
+            '<label class="sr-only" for="chat-model">Assistant model</label>' +
+            '<select class="chat-model-select" id="chat-model" data-chat-model hidden></select>' +
+          '</span>' +
         '</div>' +
         '<div class="chat-messages" data-chat-messages aria-live="polite"></div>' +
         '<form class="chat-composer" data-chat-form>' +
+          '<button type="button" class="chat-web-toggle" data-chat-web aria-pressed="false" aria-label="Toggle web search"><i class="bi bi-globe"></i></button>' +
           '<label class="sr-only" for="chat-message">Message</label>' +
           '<textarea id="chat-message" data-chat-input rows="1" maxlength="1200" placeholder="Ask about branches, hours or products…" required></textarea>' +
           '<button data-chat-send type="submit" aria-label="Send message"><i class="bi bi-send-fill"></i></button>' +
@@ -512,6 +517,46 @@
     var sendBtn = body.querySelector("[data-chat-send]");
     var modelSelect = body.querySelector("[data-chat-model]");
     var modelLabel = body.querySelector("[data-chat-model-label]");
+    var modelDot = body.querySelector("[data-chat-model-dot]");
+    var webBtn = body.querySelector("[data-chat-web]");
+
+    var webSearchOn = false;
+    try {
+      webSearchOn = window.localStorage.getItem(WEB_KEY) === "1";
+    } catch (err) {
+      /* Private browsing — the choice just won't persist. */
+    }
+
+    function paintWebToggle() {
+      if (!webBtn) return;
+      webBtn.classList.toggle("is-on", webSearchOn);
+      webBtn.setAttribute("aria-pressed", webSearchOn ? "true" : "false");
+      webBtn.setAttribute("title", webSearchOn
+        ? "Web search is ON — replies can use live sources"
+        : "Search the web for this conversation (adds sources)");
+    }
+
+    if (webBtn) {
+      webBtn.addEventListener("click", function () {
+        webSearchOn = !webSearchOn;
+        try {
+          window.localStorage.setItem(WEB_KEY, webSearchOn ? "1" : "0");
+        } catch (err) {
+          /* Private browsing — the choice just won't persist. */
+        }
+        paintWebToggle();
+      });
+      paintWebToggle();
+    }
+
+    function paintModelDot() {
+      if (!modelDot || !modelSelect || modelSelect.hidden || !modelSelect.options.length) return;
+      var option = modelSelect.selectedOptions[0];
+      var paid = option ? /\bpaid\b/i.test(option.textContent || "") : false;
+      modelDot.classList.toggle("is-paid", paid);
+      modelDot.hidden = false;
+      modelDot.setAttribute("title", paid ? "Paid model — uses key credit" : "Free model");
+    }
 
     function storedModel() {
       try {
@@ -567,6 +612,7 @@
 
           modelSelect.hidden = false;
           if (modelLabel) modelLabel.textContent = "Model";
+          paintModelDot();
         })
         .catch(function () {
           /* Picker stays hidden; the server still answers with its own default. */
@@ -576,6 +622,7 @@
     if (modelSelect) {
       modelSelect.addEventListener("change", function () {
         rememberModel(modelSelect.value);
+        paintModelDot();
       });
     }
 
@@ -597,7 +644,7 @@
       if (!messages.length) {
         addMessage(
           "assistant",
-          "Hello! I can help with branch details, opening hours, services and general product information. How can I help?"
+          "Hello! I can help with branch details, opening hours, services and general product information — and if you switch on the globe icon, I can search the web for current news too. How can I help?"
         );
       }
       loadModels();
@@ -631,10 +678,15 @@
       input.value = "";
       addMessage("user", text);
       messages.push({ role: "user", content: text });
-      var pending = addMessage("assistant", "Thinking…", true);
+      var pending = addMessage("assistant", "", true);
+      pending.innerHTML =
+        '<span class="chat-dots"><span></span><span></span><span></span></span>' +
+        '<span class="chat-pending-label">' +
+        (webSearchOn ? "Searching the web…" : "Thinking…") +
+        "</span>";
       sendBtn.disabled = true;
 
-      var request = { messages: messages.slice(-10) };
+      var request = { messages: messages.slice(-10), websearch: webSearchOn };
       if (modelSelect && !modelSelect.hidden && modelSelect.value) {
         request.model = modelSelect.value;
       }
@@ -652,14 +704,71 @@
             if (!payload.success || typeof payload.reply !== "string") {
               throw new Error(payload.message || "The assistant returned an unexpected response.");
             }
-            return payload.reply;
+            return payload;
           });
         })
-        .then(function (answer) {
+        .then(function (payload) {
+          var answer = payload.reply;
           if (!answer) throw new Error("The assistant returned an empty response.");
-          pending.textContent = answer;
+
           pending.classList.remove("is-pending");
+          pending.textContent = "";
+
+          /* Native thinking trace, collapsed behind a toggle. */
+          if (payload.thinking) {
+            var think = document.createElement("details");
+            think.className = "chat-thinking";
+
+            var summary = document.createElement("summary");
+            var thinkIcon = document.createElement("i");
+            thinkIcon.className = "bi bi-stars";
+            summary.appendChild(thinkIcon);
+            summary.appendChild(document.createTextNode(" Show my thinking"));
+
+            var thinkBody = document.createElement("div");
+            thinkBody.className = "chat-thinking-body";
+            thinkBody.textContent = payload.thinking;
+
+            think.appendChild(summary);
+            think.appendChild(thinkBody);
+            pending.appendChild(think);
+          }
+
+          var answerText = document.createElement("div");
+          answerText.className = "chat-bubble-text";
+          answerText.textContent = answer;
+          pending.appendChild(answerText);
+
+          /* Web-search citations as chips. */
+          if (Array.isArray(payload.sources) && payload.sources.length) {
+            var sources = document.createElement("div");
+            sources.className = "chat-sources";
+
+            var sourcesLabel = document.createElement("span");
+            sourcesLabel.className = "chat-sources-label";
+            var globeIcon = document.createElement("i");
+            globeIcon.className = "bi bi-globe";
+            sourcesLabel.appendChild(globeIcon);
+            sourcesLabel.appendChild(document.createTextNode(" Web sources"));
+            sources.appendChild(sourcesLabel);
+
+            payload.sources.forEach(function (source) {
+              if (!source || typeof source.url !== "string") return;
+              var link = document.createElement("a");
+              link.href = source.url;
+              link.target = "_blank";
+              link.rel = "noopener noreferrer";
+              if (source.snippet) link.title = source.snippet;
+              var chip = document.createElement("span");
+              chip.textContent = source.title || source.url;
+              link.appendChild(chip);
+              sources.appendChild(link);
+            });
+            pending.appendChild(sources);
+          }
+
           messages.push({ role: "assistant", content: answer });
+          messageList.scrollTop = messageList.scrollHeight;
         })
         .catch(function (error) {
           pending.textContent = "I couldn't connect: " + error.message;

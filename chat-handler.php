@@ -500,14 +500,18 @@ foreach ($messages as $msg) {
 
 $validated = array_slice($validated, -$historyWindow);
 
+// Optional web search — the widget sends websearch:true only when the visitor has
+// turned the globe toggle on. Each search is billed to the key (a fraction of a
+// cent), so it stays a deliberate act rather than a silent default.
+$webSearch = isset($input['websearch']) && $input['websearch'] === true;
+
 // ---------------------------------------------------------------------------
 // Resolve the model
 //
 // A pinned OPENROUTER_MODEL always wins. Otherwise the visitor may choose from the
 // picker — and the choice is checked against that same list rather than trusted,
 // because the request is unauthenticated and the key behind it is ours to protect.
-// With nothing chosen the first free model is used, so reaching the paid option is
-// always a deliberate act.
+// With nothing chosen the first free model is used, so the dropdown starts free.
 // ---------------------------------------------------------------------------
 
 if ($modelSetting !== '') {
@@ -541,8 +545,19 @@ if ($modelSetting !== '') {
 }
 
 $systemPrompt = <<<'PROMPT'
-You are the Matukutire Pharmacies website assistant for Lomagundi Pharmacy in Chinhoyi and Forestal Machipisa Pharmacy in Harare, Zimbabwe. Help with branch information, hours, services and general product questions. Never diagnose, prescribe, claim live stock or replace a pharmacist or doctor. For symptoms, interactions, dosage, pregnancy, emergencies or uncertain medicine advice, direct the user to a qualified pharmacist or medical professional. Keep answers concise and friendly.
+You are the website assistant for Lomagundi & Forestal Pharmacies in Zimbabwe, established 2001.
+
+Branch facts — the only details you may state about the business:
+- Lomagundi Pharmacy (flagship branch), 11 Magamba Way, Box 303, Chinhoyi. Hours: Mon–Fri 08:00–17:00, Sat 08:00–13:00. Phone and WhatsApp: +263 77 226 3595.
+- Forestal Machipisa Pharmacy, STD 4097 Machipisa, Harare African Township, Harare. Hours: daily 07:30–22:00. Email: help@machipisaforestal.com.
+- Departments at both branches: Prescriptions & OTC medicines, Women's Health & Upkeep, Baby & Maternity Care, Beauty & Personal Care. Optical Care and Stationery & Essentials are at the Lomagundi (Chinhoyi) branch only.
+
+Use only these facts when talking about the pharmacies — never invent addresses, opening hours, prices or stock levels. Help with branch information, hours, services and general product questions. Never diagnose, prescribe, claim live stock or replace a pharmacist or doctor. For symptoms, interactions, dosage, pregnancy, emergencies or uncertain medicine advice, direct the user to a qualified pharmacist or medical professional. Keep answers concise and friendly.
 PROMPT;
+
+if ($webSearch) {
+    $systemPrompt .= "\n\nThe visitor has enabled web search. Search results are attached to the message: use them for genuinely time-sensitive or location-specific facts (public holidays, national guidance, product news) and name the sources you used. The branch facts above are authoritative — never let search results override them. The same safety rules apply.";
+}
 
 $payload = [
     'model' => $model,
@@ -552,33 +567,77 @@ $payload = [
     ),
     'temperature' => 0.3,
     'max_tokens' => 500,
+    // Low effort keeps the visible answer inside the budget while still producing
+    // a short native "thinking" trace, which the widget shows behind a toggle.
+    // Models without reasoning ignore the parameter entirely.
+    'reasoning' => ['effort' => 'low', 'exclude' => false],
 ];
 
-$ch = curl_init($apiUrl);
-if ($ch === false) {
-    respond(false, 'Could not initialize outbound connection.', 500);
+if ($webSearch) {
+    // OpenRouter's web plugin — attaches fresh search results to the message and
+    // returns url_citation annotations the widget renders as source chips.
+    $payload['plugins'] = [['id' => 'web', 'max_results' => 3]];
 }
 
-curl_setopt_array($ch, [
-    CURLOPT_POST => true,
-    CURLOPT_POSTFIELDS => json_encode($payload, JSON_THROW_ON_ERROR),
-    CURLOPT_RETURNTRANSFER => true,
-    CURLOPT_CONNECTTIMEOUT => 8,
-    CURLOPT_TIMEOUT => 20,
-    CURLOPT_HTTPHEADER => [
-        'Authorization: Bearer ' . $openRouterKey,
-        'Content-Type: application/json',
-        'HTTP-Referer: https://' . ($_SERVER['HTTP_HOST'] ?? 'lomagundi-pharmacy.com'),
-        'X-OpenRouter-Title: ' . $siteTitle,
-    ],
-]);
+/**
+ * Post the chat payload to OpenRouter once and return [body, status, curlError].
+ *
+ * Split out so the 429 retry below can repeat the identical call unchanged.
+ *
+ * @return array{0: string, 1: int, 2: string}
+ */
+function sendToOpenRouter(string $apiUrl, string $key, string $siteTitle, array $payload): array
+{
+    $ch = curl_init($apiUrl);
+    if ($ch === false) {
+        respond(false, 'Could not initialize outbound connection.', 500);
+    }
 
-$responseBody = curl_exec($ch);
-$curlError = curl_error($ch);
-$statusCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-curl_close($ch);
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => json_encode($payload, JSON_THROW_ON_ERROR),
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_TIMEOUT => 20,
+        CURLOPT_HTTPHEADER => [
+            'Authorization: Bearer ' . $key,
+            'Content-Type: application/json',
+            'HTTP-Referer: https://' . ($_SERVER['HTTP_HOST'] ?? 'lomagundi-pharmacy.com'),
+            'X-OpenRouter-Title: ' . $siteTitle,
+        ],
+    ]);
 
-if ($responseBody === false || $curlError !== '') {
+    $body = curl_exec($ch);
+    $curlError = curl_error($ch);
+    $statusCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    return [$body === false ? '' : $body, $statusCode, $curlError];
+}
+
+[$responseBody, $statusCode, $curlError] = sendToOpenRouter($apiUrl, $openRouterKey, $siteTitle, $payload);
+
+// Free models sit in shared upstream pools that are throttled frequently — often
+// several times an hour. Rather than bounce the visitor with a busy message, one
+// retry on the paid model keeps the assistant answering; at DeepSeek V4 Flash
+// prices that is roughly a hundredth of a cent per message, inside even a modest
+// weekly key budget. A pinned OPENROUTER_MODEL is never swapped (pinning is how an
+// operator forbids spending), a visitor who already chose the paid model is not
+// retried, and OPENROUTER_PAID_MODEL=none disables the retry like everything else
+// paid.
+if (
+    $statusCode === 429
+    && $modelSetting === ''
+    && $paidModel !== ''
+    && $model !== $paidModel
+) {
+    error_log('chat-handler: model ' . $model . ' rate-limited (HTTP 429); retrying once with ' . $paidModel);
+    $model = $paidModel;
+    $payload['model'] = $paidModel;
+    [$responseBody, $statusCode, $curlError] = sendToOpenRouter($apiUrl, $openRouterKey, $siteTitle, $payload);
+}
+
+if ($curlError !== '' || ($statusCode === 0 && $responseBody === '')) {
     error_log('chat-handler: curl failure contacting OpenRouter: ' . $curlError);
     respond(false, 'Could not reach the assistant service. Please try again shortly.', 502);
 }
@@ -612,6 +671,11 @@ if ($statusCode < 200 || $statusCode >= 300) {
     if ($statusCode === 401 || $statusCode === 403) {
         respond(false, 'The pharmacy assistant is not configured correctly. Please call or WhatsApp us.', 502);
     }
+    if ($statusCode === 402) {
+        // The key is valid but its credit or budget is spent. Without this branch the
+        // visitor would see OpenRouter's raw quota message.
+        respond(false, 'The assistant is out of credit right now. Please call or WhatsApp us.', 502);
+    }
 
     respond(false, $providerMessage !== '' ? $providerMessage : 'Assistant service returned an error.', 502);
 }
@@ -629,4 +693,63 @@ if ($reply === '') {
     respond(false, 'The assistant returned an empty response.', 502);
 }
 
-respond(true, 'OK', 200, ['reply' => $reply, 'model' => $model]);
+// Native reasoning trace, shown in the widget behind a "show thinking" toggle.
+// Providers deliver it either as message.reasoning or as reasoning_details parts.
+$assistantMessage = $apiResponse['choices'][0]['message'];
+if (!is_array($assistantMessage)) {
+    $assistantMessage = [];
+}
+
+$thinking = '';
+if (is_string($assistantMessage['reasoning'] ?? null) && trim($assistantMessage['reasoning']) !== '') {
+    $thinking = trim($assistantMessage['reasoning']);
+} elseif (is_array($assistantMessage['reasoning_details'] ?? null)) {
+    $parts = [];
+    foreach ($assistantMessage['reasoning_details'] as $detail) {
+        if (is_array($detail) && is_string($detail['text'] ?? null) && trim($detail['text']) !== '') {
+            $parts[] = trim($detail['text']);
+        }
+    }
+    $thinking = implode("\n\n", $parts);
+}
+if (mb_strlen($thinking) > 4000) {
+    $thinking = rtrim(mb_substr($thinking, 0, 4000)) . '…';
+}
+
+// Web-search citations, rendered as chips under the reply. Only http(s) URLs are
+// accepted; titles and snippets are reduced to plain text on the way out so the
+// widget can render them safely.
+$sources = [];
+$annotations = $assistantMessage['annotations'] ?? null;
+if (is_array($annotations)) {
+    foreach ($annotations as $annotation) {
+        if (count($sources) >= 6) {
+            break;
+        }
+        if (!is_array($annotation) || ($annotation['type'] ?? '') !== 'url_citation') {
+            continue;
+        }
+        $citation = $annotation['url_citation'] ?? null;
+        if (!is_array($citation)) {
+            continue;
+        }
+        $url = is_string($citation['url'] ?? null) ? filter_var($citation['url'], FILTER_VALIDATE_URL) : false;
+        if ($url === false || !preg_match('~^https?://~i', $url)) {
+            continue;
+        }
+        $title = cleanText(is_string($citation['title'] ?? null) ? $citation['title'] : '');
+        if ($title === '') {
+            $title = (string) (parse_url($url, PHP_URL_HOST) ?? $url);
+        }
+        $snippet = mb_substr(cleanText(is_string($citation['content'] ?? null) ? $citation['content'] : ''), 0, 200);
+        $sources[] = ['url' => $url, 'title' => $title, 'snippet' => $snippet];
+    }
+}
+
+respond(true, 'OK', 200, [
+    'reply' => $reply,
+    'model' => $model,
+    'thinking' => $thinking,
+    'sources' => $sources,
+    'searched' => $webSearch,
+]);
