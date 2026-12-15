@@ -520,11 +520,12 @@
     var modelDot = body.querySelector("[data-chat-model-dot]");
     var webBtn = body.querySelector("[data-chat-web]");
 
-    var webSearchOn = false;
+    var webSearchOn = true;
     try {
-      webSearchOn = window.localStorage.getItem(WEB_KEY) === "1";
+      /* On by default; only a visitor who explicitly turned it off stays off. */
+      webSearchOn = window.localStorage.getItem(WEB_KEY) !== "0";
     } catch (err) {
-      /* Private browsing — the choice just won't persist. */
+      /* Private browsing — search stays on for this session. */
     }
 
     function paintWebToggle() {
@@ -532,8 +533,8 @@
       webBtn.classList.toggle("is-on", webSearchOn);
       webBtn.setAttribute("aria-pressed", webSearchOn ? "true" : "false");
       webBtn.setAttribute("title", webSearchOn
-        ? "Web search is ON — replies can use live sources"
-        : "Search the web for this conversation (adds sources)");
+        ? "Web search is ON — replies can use live sources. Tap to turn off."
+        : "Web search is off. Tap to turn it back on.");
     }
 
     if (webBtn) {
@@ -644,7 +645,7 @@
       if (!messages.length) {
         addMessage(
           "assistant",
-          "Hello! I can help with branch details, opening hours, services and general product information — and if you switch on the globe icon, I can search the web for current news too. How can I help?"
+          "Hello! I can help with branch details, opening hours, services and general product information — and web search is on, so I can also check current news and shortages. Tap the globe icon if you ever want it off. How can I help?"
         );
       }
       loadModels();
