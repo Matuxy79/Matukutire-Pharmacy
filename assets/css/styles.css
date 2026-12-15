@@ -2829,38 +2829,10 @@ hr.divider {
   border-color: #14b8a6;
 }
 
-/* Composer web-search toggle */
-.chat-web-toggle {
-  width: 42px;
-  height: 42px;
-  flex: none;
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--surface-2);
-  color: var(--text-muted);
-  font-size: 1.05rem;
-  cursor: pointer;
-  transition: color var(--speed-1) var(--ease), background var(--speed-1) var(--ease),
-    border-color var(--speed-1) var(--ease), box-shadow var(--speed-1) var(--ease);
-}
-.chat-web-toggle:hover {
-  color: #0d9488;
-  border-color: #14b8a6;
-}
-.chat-web-toggle.is-on {
-  color: var(--white);
-  border-color: transparent;
-  background: linear-gradient(135deg, #0d9488, #0891b2 55%, #7c3aed);
-  background-size: 160% 160%;
-  animation: ai-drift 6s ease-in-out infinite;
-  box-shadow: 0 0 0 3px color-mix(in srgb, #14b8a6 25%, transparent);
-}
+/* Composer: search is always on, so there is no toggle here anymore. */
 
 @media (prefers-reduced-motion: reduce) {
-  .fab-chat,
-  .chat-web-toggle.is-on {
+  .fab-chat {
     animation: none;
   }
   .chat-dots span {

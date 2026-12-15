@@ -544,6 +544,8 @@ if ($modelSetting !== '') {
     }
 }
 
+date_default_timezone_set('Africa/Harare');
+
 $systemPrompt = <<<'PROMPT'
 You are the website assistant for Lomagundi & Forestal Pharmacies in Zimbabwe, established 2001.
 
@@ -554,6 +556,10 @@ Branch facts — the only details you may state about the business:
 
 Use only these facts when talking about the pharmacies — never invent addresses, opening hours, prices or stock levels. Help with branch information, hours, services and general product questions. Never diagnose, prescribe, claim live stock or replace a pharmacist or doctor. For symptoms, interactions, dosage, pregnancy, emergencies or uncertain medicine advice, direct the user to a qualified pharmacist or medical professional. Keep answers concise and friendly.
 PROMPT;
+
+// The models have no clock of their own — without this, "what's today's date?"
+// gets answered with a confident guess months out of date.
+$systemPrompt = 'Today\'s date is ' . date('l, j F Y') . ' (Africa/Harare time).' . "\n\n" . $systemPrompt;
 
 if ($webSearch) {
     $systemPrompt .= "\n\nThe visitor has enabled web search. Search results are attached to the message: use them for genuinely time-sensitive or location-specific facts (public holidays, national guidance, product news) and name the sources you used. The branch facts above are authoritative — never let search results override them. The same safety rules apply.";
@@ -566,7 +572,9 @@ $payload = [
         $validated
     ),
     'temperature' => 0.3,
-    'max_tokens' => 500,
+    // Generous on purpose: with the reasoning trace exposed (below), a model that
+    // thinks at length must still have room left for the visible answer.
+    'max_tokens' => 900,
     // Low effort keeps the visible answer inside the budget while still producing
     // a short native "thinking" trace, which the widget shows behind a toggle.
     // Models without reasoning ignore the parameter entirely.
@@ -682,16 +690,18 @@ if ($statusCode < 200 || $statusCode >= 300) {
 
 if (
     !is_array($apiResponse) ||
-    !isset($apiResponse['choices'][0]['message']['content']) ||
-    !is_string($apiResponse['choices'][0]['message']['content'])
+    !isset($apiResponse['choices'][0]['message']) ||
+    !is_array($apiResponse['choices'][0]['message'])
 ) {
     respond(false, 'The assistant returned an empty response.', 502);
 }
 
-$reply = trim($apiResponse['choices'][0]['message']['content']);
-if ($reply === '') {
-    respond(false, 'The assistant returned an empty response.', 502);
-}
+// Content can legitimately be null when a reasoning model spends its whole
+// completion budget on the trace — the rescue further down recovers from that,
+// so it must not be treated as a hard failure here.
+$reply = is_string($apiResponse['choices'][0]['message']['content'] ?? null)
+    ? trim($apiResponse['choices'][0]['message']['content'])
+    : '';
 
 // Native reasoning trace, shown in the widget behind a "show thinking" toggle.
 // Providers deliver it either as message.reasoning or as reasoning_details parts.
@@ -714,6 +724,38 @@ if (is_string($assistantMessage['reasoning'] ?? null) && trim($assistantMessage[
 }
 if (mb_strlen($thinking) > 4000) {
     $thinking = rtrim(mb_substr($thinking, 0, 4000)) . '…';
+}
+
+// A reasoning model can spend its whole completion budget on its trace and hand
+// back a null content; some providers occasionally return a blank content with no
+// trace at all. Either way the visitor saw "The assistant returned an empty
+// response." — so ANY empty reply is retried once with the trace excluded and a
+// fresh, larger budget. The original trace is kept for the thinking toggle when
+// one exists.
+if ($reply === '') {
+    $finishReason = $apiResponse['choices'][0]['finish_reason'] ?? 'unknown';
+    error_log(sprintf(
+        'chat-handler: empty content (finish_reason %s, %d chars of reasoning) for model %s; retrying with reasoning excluded',
+        is_string($finishReason) ? $finishReason : 'unknown',
+        mb_strlen($thinking),
+        $model
+    ));
+    $payload['max_tokens'] = 1200;
+    $payload['reasoning'] = ['effort' => 'low', 'exclude' => true];
+    [$responseBody, $statusCode, $curlError] = sendToOpenRouter($apiUrl, $openRouterKey, $siteTitle, $payload);
+
+    if ($curlError === '' && $statusCode >= 200 && $statusCode < 300) {
+        $retryResponse = json_decode($responseBody, true, 512);
+        $retryMessage = $retryResponse['choices'][0]['message'] ?? null;
+        if (is_array($retryMessage) && is_string($retryMessage['content'] ?? null)) {
+            $reply = trim($retryMessage['content']);
+        }
+    }
+}
+
+if ($reply === '') {
+    error_log('chat-handler: still empty after reasoning-excluded retry for model ' . $model);
+    respond(false, 'The assistant could not answer just now — please try again in a moment.', 502);
 }
 
 // Web-search citations, rendered as chips under the reply. Only http(s) URLs are
