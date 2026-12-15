@@ -103,6 +103,19 @@ the key budget.
 The assistant provides general branch, service, and product information. Its system prompt tells it
 not to diagnose, prescribe, claim live inventory, or replace a pharmacist or doctor.
 
+### Web search & thinking
+
+The composer has a **globe toggle**. When a visitor switches it on, the handler adds OpenRouter's web
+plugin to the request (~0.4 US cents per search, billed to the key) — the assistant gets fresh search
+results for time-sensitive questions, and the reply is followed by clickable source chips built from
+the `url_citation` annotations the plugin returns. The toggle is remembered in `localStorage` and
+defaults to **off**, so spending stays a deliberate act.
+
+Reasoning-capable models (DeepSeek V4 Flash, GLM, …) are asked for a **low effort** reasoning trace,
+which the handler returns as `thinking` and the widget shows collapsed behind a *“Show my thinking”*
+toggle. Only http(s) URLs are accepted as sources; titles and snippets are reduced to plain text
+server-side, and the widget renders all of it via `textContent`, never `innerHTML`.
+
 ### Checking the deployment
 
 `GET /chat-handler.php?health=1` reports whether the container can see the key, and by which route,

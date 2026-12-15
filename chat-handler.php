@@ -500,6 +500,11 @@ foreach ($messages as $msg) {
 
 $validated = array_slice($validated, -$historyWindow);
 
+// Optional web search — the widget sends websearch:true only when the visitor has
+// turned the globe toggle on. Each search is billed to the key (a fraction of a
+// cent), so it stays a deliberate act rather than a silent default.
+$webSearch = isset($input['websearch']) && $input['websearch'] === true;
+
 // ---------------------------------------------------------------------------
 // Resolve the model
 //
@@ -550,6 +555,10 @@ Branch facts — the only details you may state about the business:
 Use only these facts when talking about the pharmacies — never invent addresses, opening hours, prices or stock levels. Help with branch information, hours, services and general product questions. Never diagnose, prescribe, claim live stock or replace a pharmacist or doctor. For symptoms, interactions, dosage, pregnancy, emergencies or uncertain medicine advice, direct the user to a qualified pharmacist or medical professional. Keep answers concise and friendly.
 PROMPT;
 
+if ($webSearch) {
+    $systemPrompt .= "\n\nThe visitor has enabled web search. Search results are attached to the message: use them for genuinely time-sensitive or location-specific facts (public holidays, national guidance, product news) and name the sources you used. The branch facts above are authoritative — never let search results override them. The same safety rules apply.";
+}
+
 $payload = [
     'model' => $model,
     'messages' => array_merge(
@@ -558,12 +567,17 @@ $payload = [
     ),
     'temperature' => 0.3,
     'max_tokens' => 500,
-    // Reasoning-capable models (DeepSeek V4 Flash among them) can otherwise spend
-    // their whole completion budget on hidden thinking and hand back a null message
-    // content. A low reasoning effort keeps the visible answer inside the budget;
-    // models without reasoning ignore the parameter entirely.
-    'reasoning' => ['effort' => 'low', 'exclude' => true],
+    // Low effort keeps the visible answer inside the budget while still producing
+    // a short native "thinking" trace, which the widget shows behind a toggle.
+    // Models without reasoning ignore the parameter entirely.
+    'reasoning' => ['effort' => 'low', 'exclude' => false],
 ];
+
+if ($webSearch) {
+    // OpenRouter's web plugin — attaches fresh search results to the message and
+    // returns url_citation annotations the widget renders as source chips.
+    $payload['plugins'] = [['id' => 'web', 'max_results' => 3]];
+}
 
 /**
  * Post the chat payload to OpenRouter once and return [body, status, curlError].
@@ -679,4 +693,63 @@ if ($reply === '') {
     respond(false, 'The assistant returned an empty response.', 502);
 }
 
-respond(true, 'OK', 200, ['reply' => $reply, 'model' => $model]);
+// Native reasoning trace, shown in the widget behind a "show thinking" toggle.
+// Providers deliver it either as message.reasoning or as reasoning_details parts.
+$assistantMessage = $apiResponse['choices'][0]['message'];
+if (!is_array($assistantMessage)) {
+    $assistantMessage = [];
+}
+
+$thinking = '';
+if (is_string($assistantMessage['reasoning'] ?? null) && trim($assistantMessage['reasoning']) !== '') {
+    $thinking = trim($assistantMessage['reasoning']);
+} elseif (is_array($assistantMessage['reasoning_details'] ?? null)) {
+    $parts = [];
+    foreach ($assistantMessage['reasoning_details'] as $detail) {
+        if (is_array($detail) && is_string($detail['text'] ?? null) && trim($detail['text']) !== '') {
+            $parts[] = trim($detail['text']);
+        }
+    }
+    $thinking = implode("\n\n", $parts);
+}
+if (mb_strlen($thinking) > 4000) {
+    $thinking = rtrim(mb_substr($thinking, 0, 4000)) . '…';
+}
+
+// Web-search citations, rendered as chips under the reply. Only http(s) URLs are
+// accepted; titles and snippets are reduced to plain text on the way out so the
+// widget can render them safely.
+$sources = [];
+$annotations = $assistantMessage['annotations'] ?? null;
+if (is_array($annotations)) {
+    foreach ($annotations as $annotation) {
+        if (count($sources) >= 6) {
+            break;
+        }
+        if (!is_array($annotation) || ($annotation['type'] ?? '') !== 'url_citation') {
+            continue;
+        }
+        $citation = $annotation['url_citation'] ?? null;
+        if (!is_array($citation)) {
+            continue;
+        }
+        $url = is_string($citation['url'] ?? null) ? filter_var($citation['url'], FILTER_VALIDATE_URL) : false;
+        if ($url === false || !preg_match('~^https?://~i', $url)) {
+            continue;
+        }
+        $title = cleanText(is_string($citation['title'] ?? null) ? $citation['title'] : '');
+        if ($title === '') {
+            $title = (string) (parse_url($url, PHP_URL_HOST) ?? $url);
+        }
+        $snippet = mb_substr(cleanText(is_string($citation['content'] ?? null) ? $citation['content'] : ''), 0, 200);
+        $sources[] = ['url' => $url, 'title' => $title, 'snippet' => $snippet];
+    }
+}
+
+respond(true, 'OK', 200, [
+    'reply' => $reply,
+    'model' => $model,
+    'thinking' => $thinking,
+    'sources' => $sources,
+    'searched' => $webSearch,
+]);
