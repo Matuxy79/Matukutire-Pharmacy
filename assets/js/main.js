@@ -482,7 +482,6 @@
     var note = dock.querySelector(".chat-dock-note");
     var API_URL = "chat-handler.php";
     var MODEL_KEY = "pharmacyChatModel";
-    var WEB_KEY = "pharmacyChatWeb";
     var messages = [];
     var modelsLoaded = false;
 
@@ -499,7 +498,6 @@
         '</div>' +
         '<div class="chat-messages" data-chat-messages aria-live="polite"></div>' +
         '<form class="chat-composer" data-chat-form>' +
-          '<button type="button" class="chat-web-toggle" data-chat-web aria-pressed="false" aria-label="Toggle web search"><i class="bi bi-globe"></i></button>' +
           '<label class="sr-only" for="chat-message">Message</label>' +
           '<textarea id="chat-message" data-chat-input rows="1" maxlength="1200" placeholder="Ask about branches, hours or products…" required></textarea>' +
           '<button data-chat-send type="submit" aria-label="Send message"><i class="bi bi-send-fill"></i></button>' +
@@ -518,37 +516,6 @@
     var modelSelect = body.querySelector("[data-chat-model]");
     var modelLabel = body.querySelector("[data-chat-model-label]");
     var modelDot = body.querySelector("[data-chat-model-dot]");
-    var webBtn = body.querySelector("[data-chat-web]");
-
-    var webSearchOn = true;
-    try {
-      /* On by default; only a visitor who explicitly turned it off stays off. */
-      webSearchOn = window.localStorage.getItem(WEB_KEY) !== "0";
-    } catch (err) {
-      /* Private browsing — search stays on for this session. */
-    }
-
-    function paintWebToggle() {
-      if (!webBtn) return;
-      webBtn.classList.toggle("is-on", webSearchOn);
-      webBtn.setAttribute("aria-pressed", webSearchOn ? "true" : "false");
-      webBtn.setAttribute("title", webSearchOn
-        ? "Web search is ON — replies can use live sources. Tap to turn off."
-        : "Web search is off. Tap to turn it back on.");
-    }
-
-    if (webBtn) {
-      webBtn.addEventListener("click", function () {
-        webSearchOn = !webSearchOn;
-        try {
-          window.localStorage.setItem(WEB_KEY, webSearchOn ? "1" : "0");
-        } catch (err) {
-          /* Private browsing — the choice just won't persist. */
-        }
-        paintWebToggle();
-      });
-      paintWebToggle();
-    }
 
     function paintModelDot() {
       if (!modelDot || !modelSelect || modelSelect.hidden || !modelSelect.options.length) return;
@@ -645,7 +612,7 @@
       if (!messages.length) {
         addMessage(
           "assistant",
-          "Hello! I can help with branch details, opening hours, services and general product information — and web search is on, so I can also check current news and shortages. Tap the globe icon if you ever want it off. How can I help?"
+          "Hello! I can help with branch details, opening hours, services and general product information — and I search the web automatically for current news, weather and medicine shortages. How can I help?"
         );
       }
       loadModels();
@@ -682,12 +649,11 @@
       var pending = addMessage("assistant", "", true);
       pending.innerHTML =
         '<span class="chat-dots"><span></span><span></span><span></span></span>' +
-        '<span class="chat-pending-label">' +
-        (webSearchOn ? "Searching the web…" : "Thinking…") +
-        "</span>";
+        '<span class="chat-pending-label">Searching the web…</span>';
       sendBtn.disabled = true;
 
-      var request = { messages: messages.slice(-10), websearch: webSearchOn };
+      /* Web search is always on — the handler bills it to the key per message. */
+      var request = { messages: messages.slice(-10), websearch: true };
       if (modelSelect && !modelSelect.hidden && modelSelect.value) {
         request.model = modelSelect.value;
       }

@@ -726,13 +726,17 @@ if (mb_strlen($thinking) > 4000) {
     $thinking = rtrim(mb_substr($thinking, 0, 4000)) . '…';
 }
 
-// A reasoning model can spend its whole completion budget on the trace and hand
-// back a null content — which the visitor saw as "The assistant returned an empty
-// response." With the trace excluded and a fresh, larger budget, the same request
-// answers fine; the original trace is kept for the thinking toggle.
-if ($reply === '' && $thinking !== '') {
+// A reasoning model can spend its whole completion budget on its trace and hand
+// back a null content; some providers occasionally return a blank content with no
+// trace at all. Either way the visitor saw "The assistant returned an empty
+// response." — so ANY empty reply is retried once with the trace excluded and a
+// fresh, larger budget. The original trace is kept for the thinking toggle when
+// one exists.
+if ($reply === '') {
+    $finishReason = $apiResponse['choices'][0]['finish_reason'] ?? 'unknown';
     error_log(sprintf(
-        'chat-handler: empty content with %d chars of reasoning for model %s; retrying with reasoning excluded',
+        'chat-handler: empty content (finish_reason %s, %d chars of reasoning) for model %s; retrying with reasoning excluded',
+        is_string($finishReason) ? $finishReason : 'unknown',
         mb_strlen($thinking),
         $model
     ));
@@ -750,7 +754,8 @@ if ($reply === '' && $thinking !== '') {
 }
 
 if ($reply === '') {
-    respond(false, 'The assistant returned an empty response.', 502);
+    error_log('chat-handler: still empty after reasoning-excluded retry for model ' . $model);
+    respond(false, 'The assistant could not answer just now — please try again in a moment.', 502);
 }
 
 // Web-search citations, rendered as chips under the reply. Only http(s) URLs are
