@@ -752,4 +752,179 @@
       if (e.key === "Escape" && dock.classList.contains("is-open")) closeDock();
     });
   })();
+
+  /* ------------------------------------------------------------------------
+     15. Eight-shelf carousel — Shop page shelf tour.
+
+     Without JavaScript every slide remains visible and the controls are hidden.
+     With JavaScript, only the active slide is shown and autoplay can be paused.
+     ------------------------------------------------------------------------ */
+  (function shelfCarouselInit() {
+    var carousel = document.querySelector("[data-shelf-carousel]");
+    if (!carousel) return;
+
+    var slides = Array.prototype.slice.call(carousel.querySelectorAll("[data-shelf-slide]"));
+    var dots = Array.prototype.slice.call(carousel.querySelectorAll("[data-shelf-dot]"));
+    var viewport = carousel.querySelector("[data-shelf-viewport]");
+    var previousButton = carousel.querySelector("[data-shelf-prev]");
+    var nextButton = carousel.querySelector("[data-shelf-next]");
+    var playButton = carousel.querySelector("[data-shelf-play]");
+    var status = carousel.querySelector("[data-shelf-status]");
+    if (!slides.length) return;
+
+    var current = 0;
+    var timer = null;
+    var motionQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+    var reducedMotion = motionQuery ? motionQuery.matches : false;
+    var playing = !reducedMotion;
+    var hoverPaused = false;
+    var focusPaused = false;
+    var touchStartX = null;
+
+    carousel.classList.add("is-enhanced");
+
+    function updatePlayButton() {
+      if (!playButton) return;
+      var icon = playButton.querySelector("[data-shelf-play-icon]");
+      var label = playButton.querySelector("[data-shelf-play-label]");
+      playButton.setAttribute("aria-label", playing ? "Pause slideshow" : "Play slideshow");
+      if (icon) icon.className = playing ? "bi bi-pause-fill" : "bi bi-play-fill";
+      if (label) label.textContent = playing ? "Pause" : "Play";
+    }
+
+    function showSlide(index) {
+      current = (index + slides.length) % slides.length;
+      slides.forEach(function (slide, slideIndex) {
+        var active = slideIndex === current;
+        slide.classList.toggle("is-active", active);
+        slide.hidden = !active;
+        slide.setAttribute("aria-hidden", active ? "false" : "true");
+      });
+      dots.forEach(function (dot, dotIndex) {
+        var active = dotIndex === current;
+        dot.classList.toggle("is-active", active);
+        if (active) {
+          dot.setAttribute("aria-current", "true");
+        } else {
+          dot.removeAttribute("aria-current");
+        }
+      });
+      if (status) status.textContent = "Shelf " + (current + 1) + " of " + slides.length;
+    }
+
+    function stop() {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    }
+
+    function start() {
+      stop();
+      if (!playing || document.hidden || hoverPaused || focusPaused || slides.length < 2) return;
+      timer = window.setInterval(function () {
+        showSlide(current + 1);
+      }, 5500);
+    }
+
+    function goTo(index) {
+      showSlide(index);
+      start();
+    }
+
+    if (previousButton) previousButton.addEventListener("click", function () { goTo(current - 1); });
+    if (nextButton) nextButton.addEventListener("click", function () { goTo(current + 1); });
+    dots.forEach(function (dot) {
+      dot.addEventListener("click", function () {
+        goTo(parseInt(dot.getAttribute("data-shelf-dot"), 10));
+      });
+    });
+
+    if (playButton) {
+      playButton.addEventListener("click", function () {
+        playing = !playing;
+        /* Let an explicit play request run even while the pointer or button has focus. */
+        hoverPaused = false;
+        focusPaused = false;
+        updatePlayButton();
+        if (playing) {
+          start();
+        } else {
+          stop();
+        }
+      });
+    }
+
+    carousel.addEventListener("mouseenter", function () {
+      hoverPaused = true;
+      stop();
+    });
+    carousel.addEventListener("mouseleave", function () {
+      hoverPaused = false;
+      start();
+    });
+    carousel.addEventListener("focusin", function () {
+      focusPaused = true;
+      stop();
+    });
+    carousel.addEventListener("focusout", function (event) {
+      if (!carousel.contains(event.relatedTarget)) {
+        focusPaused = false;
+        start();
+      }
+    });
+
+    if (viewport) {
+      viewport.addEventListener("keydown", function (event) {
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          goTo(current - 1);
+        }
+        if (event.key === "ArrowRight") {
+          event.preventDefault();
+          goTo(current + 1);
+        }
+      });
+      viewport.addEventListener("touchstart", function (event) {
+        touchStartX = event.changedTouches[0].clientX;
+      }, { passive: true });
+      viewport.addEventListener("touchend", function (event) {
+        if (touchStartX === null) return;
+        var distance = event.changedTouches[0].clientX - touchStartX;
+        touchStartX = null;
+        if (Math.abs(distance) < 45) return;
+        goTo(distance < 0 ? current + 1 : current - 1);
+      }, { passive: true });
+    }
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        stop();
+      } else {
+        start();
+      }
+    });
+
+    if (motionQuery) {
+      var onMotionChange = function (event) {
+        reducedMotion = event.matches;
+        if (reducedMotion) {
+          playing = false;
+          stop();
+          updatePlayButton();
+        } else {
+          start();
+        }
+      };
+      if (motionQuery.addEventListener) {
+        motionQuery.addEventListener("change", onMotionChange);
+      } else if (motionQuery.addListener) {
+        motionQuery.addListener(onMotionChange);
+      }
+    }
+
+    showSlide(0);
+    updatePlayButton();
+    start();
+  })();
 })();
