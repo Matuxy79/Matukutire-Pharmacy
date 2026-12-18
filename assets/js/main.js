@@ -754,7 +754,7 @@
   })();
 
   /* ------------------------------------------------------------------------
-     15. Eight-shelf carousel — Shop page shelf tour.
+     15. Nine-shelf carousel — Shop page shelf tour.
 
      Without JavaScript every slide remains visible and the controls are hidden.
      With JavaScript, only the active slide is shown and autoplay can be paused.
@@ -926,5 +926,473 @@
     showSlide(0);
     updatePlayButton();
     start();
+  })();
+
+  /* ------------------------------------------------------------------------
+     16. Story-style shelf launch — Home + Shop.
+
+     A fixed, full-viewport introduction with segmented progress, narration,
+     keyboard/touch navigation and an explicit pause control. It launches once
+     per session on pages marked data-story-auto and can always be replayed.
+     ------------------------------------------------------------------------ */
+  (function storyLaunchInit() {
+    var openButtons = Array.prototype.slice.call(document.querySelectorAll("[data-story-open]"));
+    if (!openButtons.length) return;
+
+    var SLIDE_DURATION = 7000;
+    var STORAGE_KEY = "lfp-shelf-story-seen";
+    var slides = [
+      {
+        image: "assets/images/shelf-tour/shelf-01.webp",
+        alt: "Family and baby care shelf with Vifex Forte, VC Flumed syrup, Colcaps syrup, Benylin 4FLU, Panado and natural castor oil",
+        kicker: "Shelf 01 · Family & baby care",
+        title: "Little ones, everyday comfort.",
+        copy: "A first look at the family remedies and gentle care basics lined up in our aisles.",
+        products: "Vifex Forte · Benylin 4FLU · Panado · Natural Castor Oil"
+      },
+      {
+        image: "assets/images/shelf-tour/shelf-02.webp",
+        alt: "Second copy of the family and baby care shelf",
+        kicker: "Shelf 02 · A closer look",
+        title: "Familiar favourites, side by side.",
+        copy: "Another view of the same family shelf — the everyday essentials are worth a closer look.",
+        products: "VC Flumed · Colcaps · Benylin · Natural Castor Oil"
+      },
+      {
+        image: "assets/images/shelf-tour/shelf-03.webp",
+        alt: "Cold and cough remedies including PCD, Betapro OIL, Cofsyl, Corilef 5FLU, Benylin 4FLU, Gen-Payne and ADCO DOL",
+        kicker: "Shelf 03 · Cold, cough & family remedies",
+        title: "Comfort when symptoms strike.",
+        copy: "Cough, congestion and cold-relief packs sit alongside other family health essentials.",
+        products: "PCD · Cofsyl · Corilef 5FLU · Benylin 4FLU"
+      },
+      {
+        image: "assets/images/shelf-tour/shelf-04.webp",
+        alt: "Digestive and muscle care shelf with Recic, Rubragel, Ulcer Gel Max, activated charcoal, loperamide, Fibrogast, oral rehydration salts and Deep Heat",
+        kicker: "Shelf 04 · Digestive & muscle care",
+        title: "Everyday relief, close at hand.",
+        copy: "Digestive remedies, rehydration salts and muscle-care products share this shelf.",
+        products: "Recic · Rubragel · Fibrogast · Deep Heat"
+      },
+      {
+        image: "assets/images/shelf-tour/shelf-05.webp",
+        alt: "Personal care shelf with Ucerine, Tabard, insect repellents, Sensodyne and the OXY range",
+        kicker: "Shelf 05 · Skin, hygiene & personal care",
+        title: "Care from head to toe.",
+        copy: "Oral care, skin protection, insect repellent and hygiene essentials for daily routines.",
+        products: "Sensodyne · OXY · Tabard · Insect repellent"
+      },
+      {
+        image: "assets/images/shelf-tour/shelf-06.webp",
+        alt: "Mobility support shelf with Galleon medical stockings, armslings, knee support and Predo adult skin cleanser",
+        kicker: "Shelf 06 · Mobility & skin support",
+        title: "Support for moving comfortably.",
+        copy: "Compression and support products, plus a gentle adult skin cleanser.",
+        products: "Galleon stockings · Armsling · Knee support · Predo"
+      },
+      {
+        image: "assets/images/shelf-tour/shelf-07.webp",
+        alt: "Joint support shelf with Galleon medical stockings, knee support, ankle support and Deep Heat",
+        kicker: "Shelf 07 · Joint & ankle support",
+        title: "Extra support for every step.",
+        copy: "Knee, ankle and compression supports with muscle-care essentials nearby.",
+        products: "Galleon · Knee support · Ankle support · Deep Heat"
+      },
+      {
+        image: "assets/images/shelf-tour/shelf-08.webp",
+        alt: "Vitamins and daily wellness shelf with paracetamol, Cal-vitan, Allestop syrup, liquid paraffin, vitamin C, D3 vitamin capsules, Deep Heat and Galleon ankle support",
+        kicker: "Shelf 08 · Vitamins & daily wellness",
+        title: "Small essentials, daily support.",
+        copy: "Vitamins, syrups and familiar wellness basics round out this shelf.",
+        products: "Cal-vitan · Vitamin C · D3 2000 IU · Liquid paraffin"
+      },
+      {
+        image: "assets/images/shelf-tour/shelf-09.webp",
+        alt: "Digestive health and personal care shelf with Neutra Gel, Grays Milk of Magnesia, Woodward's Gripe Water, Cenvitan, Ferolax, Autrin and Listerine mouthwash",
+        kicker: "Shelf 09 · Digestive health & personal care",
+        title: "One last look down the aisle.",
+        copy: "From digestive health to mouthwash and vitamins, this final shelf brings the tour full circle.",
+        products: "Neutra Gel · Cenvitan · Ferolax · Autrin · Listerine"
+      }
+    ];
+
+    var dialog = document.createElement("dialog");
+    dialog.className = "story-dialog";
+    dialog.setAttribute("aria-labelledby", "story-title");
+    dialog.setAttribute("aria-describedby", "story-narration");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("tabindex", "-1");
+    dialog.innerHTML =
+      '<div class="story-shell" data-story-shell>' +
+        '<div class="story-media">' +
+          '<img class="story-backdrop" data-story-backdrop src="" alt="" aria-hidden="true" />' +
+          '<img class="story-image" data-story-image src="" alt="" width="900" height="1600" />' +
+        '</div>' +
+        '<div class="story-shade" aria-hidden="true"></div>' +
+        '<div class="story-hud">' +
+          '<div class="story-brand-row">' +
+            '<div class="story-brand">' +
+              '<img src="assets/images/lomagundi/lomagundi-logo.png" alt="" width="38" height="38" />' +
+              '<span><strong>Lomagundi &amp; Forestal</strong><small>Shelf stories · Chinhoyi + Harare</small></span>' +
+            '</div>' +
+            '<button class="story-icon-button" data-story-close type="button" aria-label="Close shelf story"><i class="bi bi-x-lg" aria-hidden="true"></i></button>' +
+          '</div>' +
+          '<div class="story-progress" data-story-progress role="group" aria-label="Choose a shelf story"></div>' +
+        '</div>' +
+        '<section class="story-narration" data-story-narration aria-live="off" aria-atomic="true">' +
+          '<span class="story-kicker" data-story-kicker></span>' +
+          '<h2 id="story-title" data-story-title></h2>' +
+          '<p id="story-narration" data-story-copy></p>' +
+          '<p class="story-products" data-story-products></p>' +
+        '</section>' +
+        '<div class="story-controls">' +
+          '<span class="story-count" data-story-count></span>' +
+          '<div class="story-control-group">' +
+            '<button class="story-control" data-story-prev type="button" aria-label="Previous shelf story"><i class="bi bi-chevron-left" aria-hidden="true"></i></button>' +
+            '<button class="story-control" data-story-play type="button" aria-label="Pause shelf story"><i class="bi bi-pause-fill" data-story-play-icon aria-hidden="true"></i><span data-story-play-label>Pause</span></button>' +
+            '<button class="story-control" data-story-next type="button" aria-label="Next shelf story"><i class="bi bi-chevron-right" data-story-next-icon aria-hidden="true"></i></button>' +
+          '</div>' +
+        '</div>' +
+        '<span class="sr-only" data-story-status role="status" aria-live="polite"></span>' +
+      '</div>';
+    document.body.appendChild(dialog);
+
+    var shell = dialog.querySelector("[data-story-shell]");
+    var image = dialog.querySelector("[data-story-image]");
+    var backdrop = dialog.querySelector("[data-story-backdrop]");
+    var closeButton = dialog.querySelector("[data-story-close]");
+    var progress = dialog.querySelector("[data-story-progress]");
+    var narration = dialog.querySelector("[data-story-narration]");
+    var kicker = dialog.querySelector("[data-story-kicker]");
+    var title = dialog.querySelector("[data-story-title]");
+    var copy = dialog.querySelector("[data-story-copy]");
+    var products = dialog.querySelector("[data-story-products]");
+    var count = dialog.querySelector("[data-story-count]");
+    var previousButton = dialog.querySelector("[data-story-prev]");
+    var nextButton = dialog.querySelector("[data-story-next]");
+    var nextIcon = dialog.querySelector("[data-story-next-icon]");
+    var playButton = dialog.querySelector("[data-story-play]");
+    var playIcon = dialog.querySelector("[data-story-play-icon]");
+    var playLabel = dialog.querySelector("[data-story-play-label]");
+    var status = dialog.querySelector("[data-story-status]");
+    var motionQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+    var segments = [];
+    var fills = [];
+    var current = 0;
+    var elapsed = 0;
+    var frame = null;
+    var lastFrameTime = null;
+    var playing = !(motionQuery && motionQuery.matches);
+    var openState = false;
+    var returnFocus = null;
+    var touchStartX = null;
+    var touchStartY = null;
+    var suppressClick = false;
+    var nativeDialog = typeof dialog.showModal === "function" && typeof dialog.close === "function";
+
+    function pad(number) {
+      return number < 10 ? "0" + number : String(number);
+    }
+
+    function hasSeen() {
+      try {
+        return window.sessionStorage.getItem(STORAGE_KEY) === "1";
+      } catch (error) {
+        return false;
+      }
+    }
+
+    function rememberSeen() {
+      try {
+        window.sessionStorage.setItem(STORAGE_KEY, "1");
+      } catch (error) {
+        /* Storage can be unavailable in private browsing; replay still works. */
+      }
+    }
+
+    slides.forEach(function (slide, index) {
+      var segment = document.createElement("button");
+      var fill = document.createElement("span");
+      segment.type = "button";
+      segment.className = "story-progress-segment";
+      segment.setAttribute("aria-label", "Show shelf " + (index + 1) + ": " + slide.title);
+      fill.className = "story-progress-fill";
+      fill.setAttribute("aria-hidden", "true");
+      segment.appendChild(fill);
+      segment.addEventListener("click", function () {
+        showSlide(index, true);
+      });
+      progress.appendChild(segment);
+      segments.push(segment);
+      fills.push(fill);
+    });
+
+    function updatePlayButton() {
+      playButton.setAttribute("aria-label", playing ? "Pause shelf story" : "Play shelf story");
+      playIcon.className = playing ? "bi bi-pause-fill" : "bi bi-play-fill";
+      playLabel.textContent = playing ? "Pause" : "Play";
+      narration.setAttribute("aria-live", playing ? "off" : "polite");
+      dialog.classList.toggle("is-paused", !playing);
+    }
+
+    function stopClock() {
+      if (frame !== null) {
+        window.cancelAnimationFrame(frame);
+        frame = null;
+      }
+      lastFrameTime = null;
+    }
+
+    function syncClock() {
+      if (!openState || !playing || document.hidden) {
+        stopClock();
+        return;
+      }
+      if (frame === null) {
+        lastFrameTime = null;
+        frame = window.requestAnimationFrame(tick);
+      }
+    }
+
+    function tick(timestamp) {
+      frame = null;
+      if (!openState || !playing || document.hidden) {
+        lastFrameTime = null;
+        return;
+      }
+      if (lastFrameTime === null) lastFrameTime = timestamp;
+      elapsed += Math.max(0, timestamp - lastFrameTime);
+      lastFrameTime = timestamp;
+      var progressValue = Math.min(elapsed / SLIDE_DURATION, 1);
+      fills[current].style.transform = "scaleX(" + progressValue + ")";
+      if (progressValue >= 1) {
+        advance(1, false);
+        return;
+      }
+      frame = window.requestAnimationFrame(tick);
+    }
+
+    function showSlide(index, announce) {
+      current = Math.max(0, Math.min(index, slides.length - 1));
+      elapsed = 0;
+      stopClock();
+      var slide = slides[current];
+      image.src = slide.image;
+      image.alt = slide.alt;
+      backdrop.src = slide.image;
+      kicker.textContent = slide.kicker;
+      title.textContent = slide.title;
+      copy.textContent = slide.copy;
+      products.textContent = slide.products;
+      count.textContent = pad(current + 1) + " / " + pad(slides.length);
+
+      segments.forEach(function (segment, segmentIndex) {
+        var active = segmentIndex === current;
+        segment.classList.toggle("is-active", active);
+        segment.classList.toggle("is-complete", segmentIndex < current);
+        if (active) {
+          segment.setAttribute("aria-current", "step");
+        } else {
+          segment.removeAttribute("aria-current");
+        }
+        fills[segmentIndex].style.transform = segmentIndex < current ? "scaleX(1)" : "scaleX(0)";
+      });
+
+      previousButton.disabled = current === 0;
+      var lastSlide = current === slides.length - 1;
+      nextButton.setAttribute("aria-label", lastSlide ? "Finish shelf story" : "Next shelf story");
+      nextIcon.className = lastSlide ? "bi bi-check-lg" : "bi bi-chevron-right";
+      if (announce) status.textContent = "Shelf " + (current + 1) + " of " + slides.length + ": " + slide.title;
+      updatePlayButton();
+
+      if (current + 1 < slides.length) {
+        var preload = new Image();
+        preload.src = slides[current + 1].image;
+      }
+      syncClock();
+    }
+
+    function advance(direction, announce) {
+      var target = current + direction;
+      if (target >= slides.length) {
+        closeStory();
+        return;
+      }
+      showSlide(Math.max(0, target), announce);
+    }
+
+    function togglePlay() {
+      playing = !playing;
+      updatePlayButton();
+      syncClock();
+    }
+
+    function handleClosed() {
+      if (!openState) return;
+      openState = false;
+      stopClock();
+      dialog.classList.remove("is-open", "is-paused");
+      document.documentElement.classList.remove("story-is-open");
+      document.body.classList.remove("story-is-open");
+      if (returnFocus && document.contains(returnFocus)) {
+        returnFocus.focus();
+      }
+      returnFocus = null;
+    }
+
+    function closeStory() {
+      if (!openState) return;
+      stopClock();
+      if (nativeDialog && dialog.open) {
+        dialog.close();
+      } else {
+        dialog.removeAttribute("open");
+        handleClosed();
+      }
+    }
+
+    function openStory(trigger) {
+      if (openState) return;
+      rememberSeen();
+      returnFocus = trigger || (document.activeElement && document.activeElement !== document.body ? document.activeElement : openButtons[0]);
+      playing = !(motionQuery && motionQuery.matches);
+      showSlide(0, false);
+      if (nativeDialog) {
+        dialog.showModal();
+      } else {
+        dialog.setAttribute("open", "");
+      }
+      openState = true;
+      dialog.classList.add("is-open");
+      document.documentElement.classList.add("story-is-open");
+      document.body.classList.add("story-is-open");
+      closeButton.focus({ preventScroll: true });
+      status.textContent = "Shelf story opened. Shelf 1 of " + slides.length + ".";
+      syncClock();
+    }
+
+    function trapFocus(event) {
+      var focusable = Array.prototype.slice.call(
+        dialog.querySelectorAll('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')
+      ).filter(function (element) {
+        return element.getClientRects().length > 0;
+      });
+      if (!focusable.length) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      var first = focusable[0];
+      var last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    openButtons.forEach(function (button) {
+      button.hidden = false;
+      button.addEventListener("click", function () {
+        openStory(button);
+      });
+    });
+    closeButton.addEventListener("click", closeStory);
+    previousButton.addEventListener("click", function () { advance(-1, true); });
+    nextButton.addEventListener("click", function () { advance(1, true); });
+    playButton.addEventListener("click", togglePlay);
+
+    dialog.addEventListener("cancel", function (event) {
+      event.preventDefault();
+      closeStory();
+    });
+    dialog.addEventListener("close", handleClosed);
+    dialog.addEventListener("click", function (event) {
+      if (event.target === dialog) closeStory();
+    });
+
+    shell.addEventListener("click", function (event) {
+      if (suppressClick) {
+        suppressClick = false;
+        return;
+      }
+      if (event.target.closest("button, a, input, textarea, select, .story-narration, .story-hud, .story-controls")) return;
+      var bounds = shell.getBoundingClientRect();
+      advance(event.clientX - bounds.left < bounds.width / 2 ? -1 : 1, true);
+    });
+
+    shell.addEventListener("touchstart", function (event) {
+      if (event.target.closest("button, a, .story-narration, .story-hud, .story-controls")) {
+        touchStartX = null;
+        return;
+      }
+      touchStartX = event.changedTouches[0].clientX;
+      touchStartY = event.changedTouches[0].clientY;
+    }, { passive: true });
+
+    shell.addEventListener("touchend", function (event) {
+      if (touchStartX === null) return;
+      var distanceX = event.changedTouches[0].clientX - touchStartX;
+      var distanceY = event.changedTouches[0].clientY - touchStartY;
+      touchStartX = null;
+      touchStartY = null;
+      if (Math.abs(distanceX) < 45 || Math.abs(distanceX) < Math.abs(distanceY)) return;
+      suppressClick = true;
+      advance(distanceX < 0 ? 1 : -1, true);
+      window.setTimeout(function () { suppressClick = false; }, 350);
+    }, { passive: true });
+
+    document.addEventListener("keydown", function (event) {
+      if (!openState) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeStory();
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        advance(1, true);
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        advance(-1, true);
+      } else if ((event.key === " " || event.key === "Spacebar") && !event.target.closest("button, a, input, textarea, select")) {
+        event.preventDefault();
+        togglePlay();
+      } else if (event.key === "Tab") {
+        trapFocus(event);
+      }
+    });
+
+    document.addEventListener("visibilitychange", syncClock);
+    if (motionQuery) {
+      var onMotionChange = function (event) {
+        if (event.matches) {
+          playing = false;
+          updatePlayButton();
+          syncClock();
+        }
+      };
+      if (motionQuery.addEventListener) {
+        motionQuery.addEventListener("change", onMotionChange);
+      } else if (motionQuery.addListener) {
+        motionQuery.addListener(onMotionChange);
+      }
+    }
+
+    var autoPending = document.body.hasAttribute("data-story-auto") && !hasSeen();
+    function launchAuto() {
+      if (!autoPending || openState || hasSeen()) return;
+      autoPending = false;
+      openStory(null);
+    }
+    if (autoPending) {
+      if (document.readyState === "complete") {
+        window.setTimeout(launchAuto, 450);
+      } else {
+        window.addEventListener("load", function () {
+          window.setTimeout(launchAuto, 450);
+        }, { once: true });
+      }
+    }
   })();
 })();
